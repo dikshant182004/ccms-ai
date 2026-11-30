@@ -1,0 +1,15 @@
+# Python 3.12+
+fastapi==0.163.1
+uvicorn[standard]>=0.38,<1
+python-multipart>=0.0.20,<1
+pydantic==2.14.4
+pydantic-settings>=2.10,<3
+langgraph==1.2.24
+langchain-openai==1.8.5
+pymupdf>=1.26,<2
+scikit-learn>=1.7,<2
+joblib>=1.5,<2
+pandas>=2.2,<4
+numpy>=2.0,<3
+httpx>=0.28,<1
+pytest>=8.3,<10
