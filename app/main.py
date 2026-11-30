@@ -106,11 +106,23 @@ STATE_PATTERNS = [
     r"government of tamil nadu", r"state of tamil nadu", r"tamil nadu state",
     r"secretary to government", r"district collector", r"municipal corporation",
     r"municipality", r"panchayat", r"state university", r"tamil nadu housing board",
-    r"tamil nadu electricity",
+    r"tamil nadu electricity", r"greater chennai corporation", r"local planning authority",
+    r"chennai metropolitan development authority", r"tamil nadu public service commission",
+    r"tamil nadu water supply and drainage board", r"twad board", r"state transport corporation",
+    r"tangedco", r"tnpdcl", r"tneb", r"district social welfare officer",
+    r"chief educational officer", r"government arts college", r"joint commissioner.{0,20}hr&ce",
+    r"block development officer", r"district education officer",
 ]
 CENTRAL_PATTERNS = [
     r"union of india", r"government of india", r"ministry of",
     r"central government", r"southern railway", r"railway board",
+    r"national highways authority of india", r"bharat sanchar nigam",
+    r"employees.? provident fund", r"provident fund organisation",
+    r"life insurance corporation of india", r"state bank of india",
+    r"central university", r"principal commissioner of income tax",
+    r"income tax department", r"indian oil corporation", r"oil and natural gas corporation",
+    r"central board of", r"department of posts", r"airport authority of india",
+    r"food corporation of india",
 ]
 PRIVATE_PATTERNS = [
     r"private limited", r"pvt\.? ltd", r"limited company", r"proprietor",
@@ -243,18 +255,45 @@ def get_llm():
     )
 
 
+def _ground_extraction(petition: PetitionData, pages: list[PageText]) -> PetitionData:
+    """Discard model-generated evidence that cannot be verified against its cited page."""
+    def supported(item: Evidence) -> bool:
+        if item.page < 1 or item.page > len(pages):
+            return False
+        normalize = lambda value: re.sub(r"\\s+", " ", value).strip().lower()
+        return normalize(item.text) in normalize(pages[item.page - 1].text)
+
+    warnings = list(petition.extraction_warnings)
+    grounded_respondents = []
+    for respondent in petition.respondents:
+        valid = [item for item in respondent.evidence if supported(item)]
+        if valid:
+            grounded_respondents.append(respondent.model_copy(update={"evidence": valid}))
+        else:
+            warnings.append("A respondent extraction had no verifiable page quote and was excluded.")
+    grounded_evidence = [item for item in petition.relevant_evidence if supported(item)]
+    if petition.relevant_evidence and not grounded_evidence:
+        warnings.append("Extracted evidence could not be verified against the source PDF.")
+    return petition.model_copy(update={
+        "respondents": grounded_respondents,
+        "relevant_evidence": grounded_evidence,
+        "extraction_warnings": list(dict.fromkeys(warnings)),
+    })
+
+
 def extraction_agent(pages: list[PageText]) -> PetitionData:
     llm = get_llm()
     if llm is None:
-        return deterministic_extract(pages)
+        return _ground_extraction(deterministic_extract(pages), pages)
     structured = llm.with_structured_output(PetitionData)
     page_text = "\n\n".join(f"[PAGE {page.page}]\n{page.text}" for page in pages)
-    return structured.invoke(
+    petition = structured.invoke(
         "Extract facts from this synthetic Madras High Court petition. Do not classify "
         "party or department. Extract respondents, petitioner names, case number, prayer "
         "and subject. Evidence must be verbatim and page numbers must match [PAGE N]. "
-        "Do not infer missing facts; add extraction_warnings.\n\n" + page_text[:60000]
+        "Do not infer missing facts; add extraction_warnings.\\n\\n" + page_text[:60000]
     )
+    return _ground_extraction(petition, pages)
 
 
 def party_agent(petition: PetitionData) -> PartyAgentResult:
@@ -388,7 +427,9 @@ def node_aggregate(state: GraphState) -> dict[str, Any]:
     confidence = round(min(confidence, 0.95), 2)
     needs_review = bool(flags) or confidence < 0.75 or (selected_party == "State" and selected_department is None)
 
-    evidence_items = party.evidence or petition.relevant_evidence
+    evidence_items = petition.relevant_evidence or [
+        item for respondent in petition.respondents for item in respondent.evidence
+    ]
     evidence = " | ".join(
         f"[p.{item.page} · {item.section}] {item.text}" for item in evidence_items[:3]
     ) or "No reliable respondent evidence could be extracted."
