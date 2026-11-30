@@ -260,7 +260,7 @@ def _ground_extraction(petition: PetitionData, pages: list[PageText]) -> Petitio
     def supported(item: Evidence) -> bool:
         if item.page < 1 or item.page > len(pages):
             return False
-        normalize = lambda value: re.sub(r"\\s+", " ", value).strip().lower()
+        normalize = lambda value: re.sub(r"\s+", " ", value).strip().lower()
         return normalize(item.text) in normalize(pages[item.page - 1].text)
 
     warnings = list(petition.extraction_warnings)
@@ -291,7 +291,7 @@ def extraction_agent(pages: list[PageText]) -> PetitionData:
         "Extract facts from this synthetic Madras High Court petition. Do not classify "
         "party or department. Extract respondents, petitioner names, case number, prayer "
         "and subject. Evidence must be verbatim and page numbers must match [PAGE N]. "
-        "Do not infer missing facts; add extraction_warnings.\\n\\n" + page_text[:60000]
+        "Do not infer missing facts; add extraction_warnings.\n\n" + page_text[:60000]
     )
     return _ground_extraction(petition, pages)
 
