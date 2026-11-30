@@ -9,7 +9,9 @@ Prototype for the synthetic CCMS case study. It extracts petition facts, classif
 4. Deterministic aggregation validates the canonical department list, party/department consistency, evidence and review conditions.
 5. Ambiguous cases are flagged; no LLM judge runs on every request.
 
-With `LLM_ENABLED=true` and `OPENAI_API_KEY`, three structured-output calls run (extraction, party and department); the two classifiers run concurrently. Without credentials, the same graph runs a conservative deterministic baseline, so API/tests work offline.
+With `LLM_ENABLED=true` and `GROQ_API_KEY`, three structured-output calls run through Groq's OpenAI-compatible API using `openai/gpt-oss-120b` by default (extraction, party and department); the two classifiers run concurrently. The model and Groq endpoint are configurable through environment variables. The application uses LangChain's `ChatOpenAI` client as an OpenAI-compatible API adapter; requests are sent to Groq, not OpenAI. Structured output currently uses JSON Schema best-effort mode (`strict=false`) so the Pydantic models' optional fields remain compatible; all responses are still Pydantic-validated and business rules/evidence are checked by the application.
+
+Without `LLM_ENABLED`, the same graph runs a deterministic baseline offline. If LLM mode is explicitly enabled but `GROQ_API_KEY` is missing, the request fails clearly rather than silently falling back to the baseline.
 
 ## Run locally
 Python 3.12+:
@@ -18,9 +20,21 @@ py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
+```
+
+Edit `.env` and add your Groq API key:
+```env
+GROQ_API_KEY=your_groq_api_key
+GROQ_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-120b
+LLM_ENABLED=true
+```
+
+Then start the API:
+```powershell
 uvicorn app.main:app --reload
 ```
-Open http://127.0.0.1:8000 and /docs. Default model: `gpt-4.1-mini`.
+Open http://127.0.0.1:8000 and /docs. The default model is `openai/gpt-oss-120b`; `openai/gpt-oss-20b` can be selected for benchmarking a smaller model.
 
 ## API
 ```bash
@@ -41,12 +55,14 @@ This trains TF-IDF + LogisticRegression party and department baselines, normaliz
 ```bash
 pytest -q
 ```
-No API key or network access required.
+No API key or network access required when `LLM_ENABLED=false`.
 
 ## Privacy and limitations
-PDF bytes are processed in memory and not persisted. LLM mode sends extracted text (not PDF bytes) to the configured provider. The confidence score is an evidence-strength heuristic, not a calibrated probability. Mixed State/Central respondents are flagged because the API only permits one party. OCR for scanned PDFs, authentication, rate limiting, malware scanning, PII-safe observability, approved data processing and production retention controls remain deployment work. This is decision support, not legal advice or an autonomous filing decision.
+PDF bytes are processed in memory and not persisted. LLM mode sends extracted text (not PDF bytes) to Groq. Keep the API key in the local `.env` file or deployment secret manager; never commit it. The confidence score is an evidence-strength heuristic, not a calibrated probability. Mixed State/Central respondents are flagged because the API only permits one party. OCR for scanned PDFs, authentication, rate limiting, malware scanning, PII-safe observability, approved data processing and production retention controls remain deployment work. This is decision support, not legal advice or an autonomous filing decision.
 
 ## References
+- [Groq Structured Outputs](https://console.groq.com/docs/structured-outputs)
+- [Groq GPT-OSS 120B model](https://console.groq.com/docs/model/openai/gpt-oss-120b)
 - [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)
 - [LangGraph multi-agent orchestration with FastAPI](https://github.com/Furkan-Gulsen/langgraph-agentic-orchestration)
 - [LangGraph + FastAPI example](https://github.com/salada-dados/langgraph-fastapi-example)
