@@ -22,14 +22,15 @@ Party = Literal["State", "Central", "Private"]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     max_upload_bytes: int = 20 * 1024 * 1024
-    openai_api_key: str | None = None
-    openai_model: str = "gpt-4.1-mini"
+    groq_api_key: str | None = None
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    llm_model: str = "openai/gpt-oss-120b"
     llm_enabled: bool = False
     llm_timeout_seconds: float = 45.0
 
     @property
     def use_llm(self) -> bool:
-        return self.llm_enabled and bool(self.openai_api_key)
+        return self.llm_enabled and bool(self.groq_api_key)
 
 
 settings = Settings()
@@ -247,11 +248,19 @@ def deterministic_extract(pages: list[PageText]) -> PetitionData:
 
 @lru_cache
 def get_llm():
-    if not settings.use_llm:
+    if not settings.llm_enabled:
         return None
+    if not settings.groq_api_key:
+        raise RuntimeError("LLM_ENABLED=true but GROQ_API_KEY is not configured.")
+    # Groq exposes an OpenAI-compatible Chat Completions endpoint. We retain
+    # ChatOpenAI as the client adapter, but authenticate against Groq.
     return ChatOpenAI(
-        model=settings.openai_model, api_key=settings.openai_api_key,
-        temperature=0, timeout=settings.llm_timeout_seconds, max_retries=2,
+        model=settings.llm_model,
+        api_key=settings.groq_api_key,
+        base_url=settings.groq_base_url,
+        temperature=0,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=2,
     )
 
 
@@ -285,7 +294,7 @@ def extraction_agent(pages: list[PageText]) -> PetitionData:
     llm = get_llm()
     if llm is None:
         return _ground_extraction(deterministic_extract(pages), pages)
-    structured = llm.with_structured_output(PetitionData)
+    structured = llm.with_structured_output(PetitionData, method="json_schema", strict=False)
     page_text = "\n\n".join(f"[PAGE {page.page}]\n{page.text}" for page in pages)
     petition = structured.invoke(
         "Extract facts from this synthetic Madras High Court petition. Do not classify "
@@ -323,7 +332,7 @@ def party_agent(petition: PetitionData) -> PartyAgentResult:
             entity_types=state + central + private, evidence=evidence,
             reasoning="Deterministic respondent-entity baseline.", ambiguity_flags=flags,
         )
-    structured = llm.with_structured_output(PartyAgentResult)
+    structured = llm.with_structured_output(PartyAgentResult, method="json_schema", strict=False)
     return structured.invoke(
         "Classify who must answer: State, Central or Private. Base this on RESPONDENTS, "
         "not incidental mentions. State includes TN government officers, state boards, "
@@ -371,7 +380,7 @@ def department_agent(petition: PetitionData, departments: list[str]) -> Departme
             reasoning=f"Deterministic {source} matching; verify the actual counter-affidavit authority.",
             ambiguity_flags=flags,
         )
-    structured = llm.with_structured_output(DepartmentAgentResult)
+    structured = llm.with_structured_output(DepartmentAgentResult, method="json_schema", strict=False)
     return structured.invoke(
         "Identify the ONE Tamil Nadu department responsible for filing the counter affidavit, "
         "not every department mentioned. Use respondent responsibility plus relief and subject. "
@@ -468,7 +477,13 @@ app = FastAPI(title="CCMS AI", version="0.1.0", description="Evidence-backed cou
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "llm_enabled": settings.use_llm}
+    return {
+        "status": "ok",
+        "llm_enabled": settings.llm_enabled,
+        "llm_configured": bool(settings.groq_api_key),
+        "llm_provider": "groq" if settings.llm_enabled else None,
+        "llm_model": settings.llm_model if settings.llm_enabled else None,
+    }
 
 
 @app.get("/", include_in_schema=False)
